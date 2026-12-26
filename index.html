@@ -39,7 +39,7 @@
     <div id="art" aria-hidden="true"></div>
     <p id="text"></p>
     <div class="nav"><button id="back">上一頁</button><span id="num"></span><button id="next">下一頁</button></div>
-    <p><button id="close">放回去</button></p>
+    <p><button id="speak">🔊 念給我聽</button> <button id="close">放回去</button></p>
   </div>
 </div>
 <script src="matter.min.js"></script>
@@ -343,9 +343,44 @@ function showPage() {
   $('back').disabled = page === 0;
   $('next').disabled = page === pages.length - 1;
 }
-$('back').onclick = () => { page--; showPage(); };
-$('next').onclick = () => { page++; showPage(); };
-$('close').onclick = () => { $('reader').hidden = true; reading = null; };
+$('back').onclick = () => turn(-1);
+$('next').onclick = () => turn(1);
+$('close').onclick = () => { hush(); $('reader').hidden = true; reading = null; };
+
+// 朗讀：用瀏覽器內建語音，一頁念完自動翻下一頁
+const tts = window.speechSynthesis;
+let utter = null;   // 正在念的那一句（null 代表沒在念）
+function turn(step) { const was = utter; hush(); page += step; showPage(); if (was) say(); }
+function hush() {
+  utter = null;
+  if (tts) tts.cancel();
+  $('speak').textContent = '🔊 念給我聽';
+}
+function say() {
+  const u = new SpeechSynthesisUtterance(STORIES[reading][page][1]);
+  u.lang = /^[ -~]+$/.test(reading) ? 'en-US' : 'zh-TW';
+  const voice = tts.getVoices().find(v => v.lang.replace('_', '-') === u.lang);
+  if (voice) u.voice = voice;
+  u.rate = .9;
+  u.onend = () => {
+    if (utter !== u) return;
+    if (page < STORIES[reading].length - 1) { page++; showPage(); say(); }
+    else hush();
+  };
+  u.onerror = () => {
+    if (utter !== u) return;
+    hush();
+    $('speak').textContent = '這個瀏覽器念不出來';
+  };
+  utter = u;
+  $('speak').textContent = '⏹ 停止';
+  tts.speak(u);
+}
+if (tts) {
+  tts.getVoices();   // 先叫瀏覽器載入語音清單
+  $('speak').onclick = () => { if (utter) hush(); else { tts.cancel(); say(); } };
+  addEventListener('pagehide', hush);
+} else $('speak').hidden = true;
 
 /* ---------- 手機搖晃 ---------- */
 let last = null, lastShake = 0;
