@@ -229,6 +229,7 @@ let last = null, lastShake = 0;
 function onMotion(e) {
   const a = e.accelerationIncludingGravity;
   if (!a || a.x == null) return;
+  motionBtn.hidden = true;   // 已經收得到動作資料
   if (last) {
     const force = Math.abs(a.x - last.x) + Math.abs(a.y - last.y) + Math.abs(a.z - last.z);
     const now = performance.now();
@@ -241,17 +242,16 @@ function onMotion(e) {
 }
 const motionBtn = document.getElementById('motion');
 if (window.DeviceMotionEvent && matchMedia('(pointer: coarse)').matches) {
+  addEventListener('devicemotion', onMotion);   // 多數 Android 不用授權就收得到
   if (typeof DeviceMotionEvent.requestPermission === 'function') {   // iPhone 需要先按按鈕授權
     motionBtn.hidden = false;
     motionBtn.onclick = async () => {
       try {
-        if (await DeviceMotionEvent.requestPermission() === 'granted') {
-          addEventListener('devicemotion', onMotion);
-          motionBtn.hidden = true;
-        } else motionBtn.textContent = '未取得動作權限';
+        if (await DeviceMotionEvent.requestPermission() === 'granted') motionBtn.hidden = true;
+        else motionBtn.textContent = '未取得動作權限';
       } catch { motionBtn.textContent = '無法開啟搖晃'; }
     };
-  } else addEventListener('devicemotion', onMotion);
+  }
 }
 document.getElementById('shake').onclick = () => { shake(.6, 1.3); wobble = 1; };
 document.getElementById('tidy').onclick = tidy;
