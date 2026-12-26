@@ -13,6 +13,14 @@
   button{pointer-events:auto;font:inherit;font-size:14px;border:0;border-radius:999px;padding:8px 14px;background:#5a3a22;color:#fff6e4;cursor:pointer;box-shadow:0 2px 5px #0003}
   button:active{transform:translateY(1px)}
   p{margin:6px 0 0;font-size:12px;color:#5a3a22}
+  #reader{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#0008;z-index:5;padding:16px}
+  #reader[hidden]{display:none}
+  .page{width:min(100%,520px);max-height:100%;overflow:auto;background:#fffaf0;color:#3a2614;border-radius:14px;padding:20px 22px;text-align:center;box-shadow:0 10px 40px #0006}
+  .page h1{margin:0;font-size:18px}
+  #art{font-size:64px;margin:22px 0 10px}
+  #text{font-size:22px;line-height:1.9;text-align:left;min-height:5.7em;margin:0 0 14px}
+  .nav{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px}
+  button:disabled{opacity:.3}
 </style>
 </head>
 <body>
@@ -23,9 +31,19 @@
     <button id="tidy">收回書櫃</button>
     <button id="motion" hidden>開啟手機搖晃</button>
   </div>
-  <p>拖書到任何地方・點一下轉向・抓住木頭左右甩（或搖手機）書會掉下來</p>
+  <p><b>點有 ★ 的書可以看故事</b>・拖書到任何地方・點一下其他書轉向・抓住木頭左右甩（或搖手機）書會掉下來</p>
 </header>
+<div id="reader" hidden role="dialog" aria-modal="true" aria-labelledby="title">
+  <div class="page">
+    <h1 id="title"></h1>
+    <div id="art" aria-hidden="true"></div>
+    <p id="text"></p>
+    <div class="nav"><button id="back">上一頁</button><span id="num"></span><button id="next">下一頁</button></div>
+    <p><button id="close">放回去</button></p>
+  </div>
+</div>
 <script src="matter.min.js"></script>
+<script src="stories.js"></script>
 <script>
 (() => {
 'use strict';
@@ -39,6 +57,9 @@ let W = 0, H = 0, dpr = 1, books = [], shelf, floorTop, bandH, engine, top = 0;
 const offset = { x: 0, y: 0 };
 const drags = new Map();
 let grab = null;
+
+// 有故事的書名不拿來當一般的書
+for (const t in STORIES) if (TITLES.includes(t)) TITLES.splice(TITLES.indexOf(t), 1);
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = a => a[Math.random() * a.length | 0];
@@ -70,6 +91,14 @@ function buildLayout() {
       x += w;
     }
   }
+  // 把故事書平均分到各層
+  const names = Object.keys(STORIES);
+  names.forEach((name, i) => {
+    const r = i % shelf.rows, base = shelf.y + (r + 1) * shelf.rowH;
+    const row = books.filter(b => !b.story && Math.abs(b.home.y + b.h / 2 - base) < 2);
+    const b = row[Math.floor((Math.floor(i / shelf.rows) + .5) * row.length / Math.ceil(names.length / shelf.rows))];
+    b.story = true; b.title = name; b.img = spine(b);
+  });
   top = books.length;
 }
 
@@ -89,13 +118,21 @@ function spine(b) {
   s.fillStyle = ink;
   const bands = b.deco === 0 ? [6, b.h - 9] : b.deco === 1 ? [5, 9, b.h - 12, b.h - 8] : [b.h - 14];
   for (const y of bands) s.fillRect(1, y, b.w - 2, 1.5);
-  const room = b.h - 28;
+  const room = b.h - (b.story ? 38 : 28);
   const size = Math.max(6, Math.min(14, b.w * .58, room / (b.title.length * 1.1)));
   s.font = `600 ${size}px "Noto Serif TC","Songti TC",serif`;
   s.textAlign = 'center'; s.textBaseline = 'middle';
   const n = Math.min(b.title.length, Math.floor(room / (size * 1.1) + .01));
   let y = b.h / 2 - (n - 1) * size * 1.1 / 2;
   for (let i = 0; i < n; i++, y += size * 1.1) s.fillText(b.title[i], b.w / 2, y);
+  if (b.story) {
+    s.fillStyle = '#ffd84d';
+    s.font = `${Math.min(16, b.w * .8)}px serif`;
+    s.fillText('★', b.w / 2, 9);
+    s.strokeStyle = '#ffd84d'; s.lineWidth = 2;
+    s.strokeRect(1, 1, b.w - 2, b.h - 2);
+    s.lineWidth = 1;
+  }
   s.strokeStyle = '#0005';
   s.strokeRect(.5, .5, b.w - 1, b.h - 1);
   return c;
@@ -136,6 +173,7 @@ function lift(b) {
 
 // portion：這次搖晃掉下來的比例
 function shake(portion, power = 1) {
+  if (reading) return;   // 看書時不掉書
   const held = new Set([...drags.values()].map(d => d.b));
   const still = books.filter(b => !b.body && !held.has(b) && b.y < floorTop);
   still.sort(() => Math.random() - .5);
@@ -215,7 +253,9 @@ function release(e) {
   if (d) {
     drags.delete(e.pointerId);
     let a = d.a;
-    if (!d.moved && d.wasUp && e.type === 'pointerup') a += Math.PI / 2;
+    const tap = !d.moved && e.type === 'pointerup';
+    if (tap && d.b.story) openStory(d.b.title);
+    else if (tap && d.wasUp) a += Math.PI / 2;
     d.b.to = { x: d.b.x, y: d.b.y, a };
   }
   if (grab && grab.id === e.pointerId) grab = null;
@@ -223,6 +263,24 @@ function release(e) {
 }
 cv.addEventListener('pointerup', release);
 cv.addEventListener('pointercancel', release);
+// 點書開故事時，別讓同一下點擊穿透到故事視窗的按鈕
+cv.addEventListener('touchend', e => e.preventDefault(), { passive: false });
+
+/* ---------- 看故事 ---------- */
+const $ = id => document.getElementById(id);
+let reading = null, page = 0;
+function openStory(name) { reading = name; page = 0; showPage(); $('reader').hidden = false; }
+function showPage() {
+  const pages = STORIES[reading];
+  $('title').textContent = reading;
+  [$('art').textContent, $('text').textContent] = pages[page];
+  $('num').textContent = `${page + 1} / ${pages.length}`;
+  $('back').disabled = page === 0;
+  $('next').disabled = page === pages.length - 1;
+}
+$('back').onclick = () => { page--; showPage(); };
+$('next').onclick = () => { page++; showPage(); };
+$('close').onclick = () => { $('reader').hidden = true; reading = null; };
 
 /* ---------- 手機搖晃 ---------- */
 let last = null, lastShake = 0;
