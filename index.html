@@ -31,7 +31,7 @@
     <button id="tidy">收回書櫃</button>
     <button id="motion" hidden>開啟手機搖晃</button>
   </div>
-  <p><b>點有 ★ 的書可以看故事</b>・拖書到任何地方・點一下其他書轉向・抓住木頭左右甩（或搖手機）書會掉下來</p>
+  <p><b>長按有 ★ 的書可以看故事</b>・拖書到任何地方・點一下書轉向・抓住木頭左右甩（或搖手機）書會掉下來</p>
 </header>
 <div id="reader" hidden role="dialog" aria-modal="true" aria-labelledby="title">
   <div class="page">
@@ -215,6 +215,14 @@ cv.addEventListener('pointerdown', e => {
     const q = Math.round(b.a / (Math.PI / 2)) * (Math.PI / 2);
     drags.set(e.pointerId, { b, dx: b.x - e.clientX, dy: b.y - e.clientY,
       sx: e.clientX, sy: e.clientY, a: q, moved: false, wasUp: Math.abs(q - b.a) < .05 });
+    // 故事書按住不動半秒：翻開看故事
+    const d = drags.get(e.pointerId);
+    d.timer = setTimeout(() => {
+      if (drags.get(e.pointerId) !== d || d.moved || !d.b.story) return;
+      d.long = true;
+      openStory(d.b.title);
+      if (navigator.vibrate) navigator.vibrate(20);
+    }, 500);
   } else if (!b && !grab) {
     grab = { id: e.pointerId, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY,
       dir: { x: 0, y: 0 }, turn: { x: e.clientX, y: e.clientY }, flips: [] };
@@ -252,10 +260,10 @@ function release(e) {
   const d = drags.get(e.pointerId);
   if (d) {
     drags.delete(e.pointerId);
+    clearTimeout(d.timer);
     let a = d.a;
-    const tap = !d.moved && e.type === 'pointerup';
-    if (tap && d.b.story) openStory(d.b.title);
-    else if (tap && d.wasUp) a += Math.PI / 2;
+    const tap = !d.moved && !d.long && e.type === 'pointerup';
+    if (tap && d.wasUp) a += Math.PI / 2;
     d.b.to = { x: d.b.x, y: d.b.y, a };
   }
   if (grab && grab.id === e.pointerId) grab = null;
@@ -263,6 +271,7 @@ function release(e) {
 }
 cv.addEventListener('pointerup', release);
 cv.addEventListener('pointercancel', release);
+cv.addEventListener('contextmenu', e => e.preventDefault());   // 手機長按不要跳選單
 // 點書開故事時，別讓同一下點擊穿透到故事視窗的按鈕
 cv.addEventListener('touchend', e => e.preventDefault(), { passive: false });
 
