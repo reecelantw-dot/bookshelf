@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>搖搖書櫃</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#e9dcc3;font-family:"Noto Serif TC","Songti TC",serif;
+    -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;overscroll-behavior:none}
+  canvas{display:block;position:fixed;inset:0;touch-action:none;cursor:grab}
+  header{position:fixed;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top) + 8px) 10px 0;text-align:center;pointer-events:none}
+  .bar{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+  button{pointer-events:auto;font:inherit;font-size:14px;border:0;border-radius:999px;padding:8px 14px;background:#5a3a22;color:#fff6e4;cursor:pointer;box-shadow:0 2px 5px #0003}
+  button:active{transform:translateY(1px)}
+  p{margin:6px 0 0;font-size:12px;color:#5a3a22}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="可以拖曳和搖晃的書櫃"></canvas>
+<header>
+  <div class="bar">
+    <button id="shake">搖一搖</button>
+    <button id="tidy">收回書櫃</button>
+    <button id="motion" hidden>開啟手機搖晃</button>
+  </div>
+  <p>拖書到任何地方・點一下轉向・抓住木頭左右甩（或搖手機）書會掉下來</p>
+</header>
+<script src="matter.min.js"></script>
+<script>
+(() => {
+'use strict';
+const { Engine, Bodies, Body, Composite } = Matter;
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+const LAYERS = 6;   // 地板分成前後幾層，書才不會堆得比書櫃高
+const COLORS = ['#8c2f2b','#1f4e5f','#2f5d3a','#b5762a','#4b3567','#20304f','#a4492f','#6b7f4e','#d2a94a','#7a2e4d','#356a8a','#e4d3ae','#3d3a36','#c96f5a'];
+const TITLES = ['海邊的郵差','月光食譜','貓的星期天','雲上圖書館','山城筆記','晚風來信','種一棵樹','鯨魚的夢','小鎮鐘聲','茶與時間','北方旅行','紙船日記','螢火之森','雨天散步','星圖指南','麵包店物語','舊地圖','四季花事','風的形狀','慢慢生活','深海電台','橘子汽水','木匠手記','夜行列車','島嶼植物誌','安靜的房間','冬日暖爐','迷路博物館'];
+
+let W = 0, H = 0, dpr = 1, books = [], shelf, floorTop, bandH, engine, top = 0;
+const offset = { x: 0, y: 0 };
+const drags = new Map();
+let grab = null;
+
+const rand = (a, b) => a + Math.random() * (b - a);
+const pick = a => a[Math.random() * a.length | 0];
+
+function buildLayout() {
+  const headH = Math.max(90, document.querySelector('header').offsetHeight + 8);
+  bandH = Math.max(80, H * .17);
+  floorTop = H - bandH;
+  const sw = Math.min(W - 16, 900);
+  shelf = { x: (W - sw) / 2, y: headH, w: sw, h: Math.max(160, floorTop - headH - 4), t: 10 };
+  shelf.rows = Math.max(2, Math.min(5, Math.round(shelf.h / 130)));
+  shelf.rowH = (shelf.h - shelf.t) / shelf.rows;
+  books = [];
+  const k = Math.max(.75, Math.min(1.25, shelf.rowH / 120));
+  for (let r = 0; r < shelf.rows; r++) {
+    const base = shelf.y + (r + 1) * shelf.rowH;
+    let x = shelf.x + shelf.t;
+    const end = shelf.x + shelf.w - shelf.t;
+    while (end - x >= 14) {
+      let w = Math.round(rand(17, 30) * k);
+      if (end - x - w < 14) w = Math.floor(end - x);
+      const h = Math.round((shelf.rowH - shelf.t) * rand(.72, .96));
+      const color = pick(COLORS);
+      const b = { w, h, color, title: pick(TITLES), deco: Math.random() * 3 | 0,
+        x: x + w / 2, y: base - h / 2, a: 0, z: books.length, layer: 0, body: null, to: null };
+      b.home = { x: b.x, y: b.y };
+      b.img = spine(b);
+      books.push(b);
+      x += w;
+    }
+  }
+  top = books.length;
+}
+
+// 每本書的書背先畫好存起來
+function spine(b) {
+  const c = document.createElement('canvas');
+  c.width = Math.ceil(b.w * dpr); c.height = Math.ceil(b.h * dpr);
+  const s = c.getContext('2d');
+  s.scale(dpr, dpr);
+  s.fillStyle = b.color;
+  s.fillRect(0, 0, b.w, b.h);
+  const shade = s.createLinearGradient(0, 0, b.w, 0);
+  shade.addColorStop(0, '#0006'); shade.addColorStop(.25, '#fff2'); shade.addColorStop(.7, '#0000'); shade.addColorStop(1, '#0007');
+  s.fillStyle = shade;
+  s.fillRect(0, 0, b.w, b.h);
+  const ink = b.color === '#e4d3ae' || b.color === '#d2a94a' ? '#3a2614' : '#f6e7bd';
+  s.fillStyle = ink;
+  const bands = b.deco === 0 ? [6, b.h - 9] : b.deco === 1 ? [5, 9, b.h - 12, b.h - 8] : [b.h - 14];
+  for (const y of bands) s.fillRect(1, y, b.w - 2, 1.5);
+  const room = b.h - 28;
+  const size = Math.max(6, Math.min(14, b.w * .58, room / (b.title.length * 1.1)));
+  s.font = `600 ${size}px "Noto Serif TC","Songti TC",serif`;
+  s.textAlign = 'center'; s.textBaseline = 'middle';
+  const n = Math.min(b.title.length, Math.floor(room / (size * 1.1) + .01));
+  let y = b.h / 2 - (n - 1) * size * 1.1 / 2;
+  for (let i = 0; i < n; i++, y += size * 1.1) s.fillText(b.title[i], b.w / 2, y);
+  s.strokeStyle = '#0005';
+  s.strokeRect(.5, .5, b.w - 1, b.h - 1);
+  return c;
+}
+
+function buildWorld() {
+  engine = Engine.create({ enableSleeping: true });
+  const all = 0xFFFF;
+  const wall = x => Bodies.rectangle(x, H / 2 - H, 400, H * 4,
+    { isStatic: true, collisionFilter: { category: all, mask: all } });
+  Composite.add(engine.world, [wall(-200), wall(W + 200)]);
+  for (let i = 0; i < LAYERS; i++) {
+    const y = floorTop + bandH * (.3 + .65 * i / (LAYERS - 1));
+    Composite.add(engine.world, Bodies.rectangle(W / 2, y + 200, W + 800, 400,
+      { isStatic: true, friction: .8, collisionFilter: { category: 1 << i, mask: 1 << i } }));
+  }
+}
+
+function drop(b, power) {
+  if (b.body) return;
+  b.to = null;
+  b.layer = Math.random() * LAYERS | 0;
+  const bit = 1 << b.layer;
+  b.body = Bodies.rectangle(b.x, b.y, Math.max(4, b.w - 1), b.h - 1, {
+    friction: .6, restitution: .15, frictionAir: .012,
+    collisionFilter: { category: bit, mask: bit }
+  });
+  Body.setAngle(b.body, b.a);
+  Body.setVelocity(b.body, { x: rand(-5, 5) * power, y: rand(-6, 0) * power });
+  Body.setAngularVelocity(b.body, rand(-.12, .12) * power);
+  Composite.add(engine.world, b.body);
+}
+
+function lift(b) {
+  if (b.body) { Composite.remove(engine.world, b.body); b.body = null; }
+  b.to = null;
+}
+
+// portion：這次搖晃掉下來的比例
+function shake(portion, power = 1) {
+  const held = new Set([...drags.values()].map(d => d.b));
+  const still = books.filter(b => !b.body && !held.has(b) && b.y < floorTop);
+  still.sort(() => Math.random() - .5);
+  still.slice(0, Math.ceil(still.length * portion)).forEach(b => drop(b, power));
+  for (const b of books) if (b.body) {
+    Matter.Sleeping.set(b.body, false);
+    Body.setVelocity(b.body, { x: b.body.velocity.x + rand(-3, 3), y: b.body.velocity.y - rand(1, 5) });
+  }
+  if (navigator.vibrate && navigator.userActivation?.hasBeenActive) navigator.vibrate(40);
+}
+
+function tidy() {
+  drags.clear();
+  for (const b of books) {
+    lift(b);
+    const turns = Math.round(b.a / (Math.PI * 2)) * Math.PI * 2;
+    b.a -= turns;
+    b.to = { x: b.home.x, y: b.home.y, a: 0 };
+  }
+}
+
+/* ---------- 拖曳與甩書櫃 ---------- */
+function hit(px, py) {
+  const list = order();
+  for (let i = list.length - 1; i >= 0; i--) {
+    const b = list[i], c = Math.cos(-b.a), s = Math.sin(-b.a);
+    const dx = px - b.x, dy = py - b.y;
+    if (Math.abs(dx * c - dy * s) <= b.w / 2 + 3 && Math.abs(dx * s + dy * c) <= b.h / 2 + 3) return b;
+  }
+  return null;
+}
+
+cv.addEventListener('pointerdown', e => {
+  const b = hit(e.clientX, e.clientY);
+  if (b && ![...drags.values()].some(d => d.b === b)) {
+    lift(b);
+    b.z = ++top;
+    // 掉過的書拿起來時扶正成最接近的直放或橫放
+    const q = Math.round(b.a / (Math.PI / 2)) * (Math.PI / 2);
+    drags.set(e.pointerId, { b, dx: b.x - e.clientX, dy: b.y - e.clientY,
+      sx: e.clientX, sy: e.clientY, a: q, moved: false, wasUp: Math.abs(q - b.a) < .05 });
+  } else if (!b && !grab) {
+    grab = { id: e.pointerId, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY,
+      dir: { x: 0, y: 0 }, turn: { x: e.clientX, y: e.clientY }, flips: [] };
+  } else return;
+  cv.setPointerCapture(e.pointerId);
+  cv.style.cursor = 'grabbing';
+});
+
+cv.addEventListener('pointermove', e => {
+  const d = drags.get(e.pointerId);
+  if (d) {
+    if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > 6) d.moved = true;
+    d.b.x = Math.max(0, Math.min(W, e.clientX + d.dx));
+    d.b.y = Math.max(0, Math.min(H, e.clientY + d.dy));
+    return;
+  }
+  if (!grab || grab.id !== e.pointerId) return;
+  offset.x = Math.max(-35, Math.min(35, e.clientX - grab.sx));
+  offset.y = Math.max(-20, Math.min(20, e.clientY - grab.sy));
+  const now = performance.now();
+  for (const k of ['x', 'y']) {
+    const p = k === 'x' ? e.clientX : e.clientY, last = k === 'x' ? grab.lx : grab.ly;
+    const dir = Math.sign(p - last);
+    if (dir && dir !== grab.dir[k]) {
+      if (grab.dir[k] && Math.abs(last - grab.turn[k]) > 18) grab.flips.push(now);
+      grab.dir[k] = dir; grab.turn[k] = last;
+    }
+  }
+  grab.lx = e.clientX; grab.ly = e.clientY;
+  grab.flips = grab.flips.filter(t => now - t < 700);
+  if (grab.flips.length >= 3) { grab.flips = []; shake(.35); }
+});
+
+function release(e) {
+  const d = drags.get(e.pointerId);
+  if (d) {
+    drags.delete(e.pointerId);
+    let a = d.a;
+    if (!d.moved && d.wasUp && e.type === 'pointerup') a += Math.PI / 2;
+    d.b.to = { x: d.b.x, y: d.b.y, a };
+  }
+  if (grab && grab.id === e.pointerId) grab = null;
+  cv.style.cursor = 'grab';
+}
+cv.addEventListener('pointerup', release);
+cv.addEventListener('pointercancel', release);
+
+/* ---------- 手機搖晃 ---------- */
+let last = null, lastShake = 0;
+function onMotion(e) {
+  const a = e.accelerationIncludingGravity;
+  if (!a || a.x == null) return;
+  if (last) {
+    const force = Math.abs(a.x - last.x) + Math.abs(a.y - last.y) + Math.abs(a.z - last.z);
+    const now = performance.now();
+    if (force > 22 && now - lastShake > 280) {
+      lastShake = now;
+      shake(Math.min(.8, force / 90), Math.min(1.8, force / 30));
+    }
+  }
+  last = { x: a.x, y: a.y, z: a.z };
+}
+const motionBtn = document.getElementById('motion');
+if (window.DeviceMotionEvent && matchMedia('(pointer: coarse)').matches) {
+  if (typeof DeviceMotionEvent.requestPermission === 'function') {   // iPhone 需要先按按鈕授權
+    motionBtn.hidden = false;
+    motionBtn.onclick = async () => {
+      try {
+        if (await DeviceMotionEvent.requestPermission() === 'granted') {
+          addEventListener('devicemotion', onMotion);
+          motionBtn.hidden = true;
+        } else motionBtn.textContent = '未取得動作權限';
+      } catch { motionBtn.textContent = '無法開啟搖晃'; }
+    };
+  } else addEventListener('devicemotion', onMotion);
+}
+document.getElementById('shake').onclick = () => { shake(.6, 1.3); wobble = 1; };
+document.getElementById('tidy').onclick = tidy;
+
+/* ---------- 繪圖 ---------- */
+let wobble = 0;
+const depth = b => b.body ? 1e6 + b.layer : b.z;
+const order = () => books.slice().sort((a, b) => depth(a) - depth(b));
+
+function room() {
+  g.fillStyle = '#e9dcc3'; g.fillRect(0, 0, W, floorTop);
+  const f = g.createLinearGradient(0, floorTop, 0, H);
+  f.addColorStop(0, '#8a6844'); f.addColorStop(1, '#b48c5e');
+  g.fillStyle = f; g.fillRect(0, floorTop, W, bandH);
+  g.strokeStyle = '#0002';
+  for (let y = floorTop + 14, i = 0; y < H; y += 18 + i * 3, i++) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+}
+
+function bookcase() {
+  const { x, y, w, h, t, rows, rowH } = shelf;
+  g.save(); g.translate(offset.x, offset.y);
+  g.fillStyle = '#4a2e1a'; g.fillRect(x, y, w, h);
+  g.fillStyle = '#9a6a3f';
+  g.fillRect(x, y, w, t);
+  g.fillRect(x, y, t, h);
+  g.fillRect(x + w - t, y, t, h);
+  for (let r = 1; r <= rows; r++) {
+    g.fillStyle = '#9a6a3f'; g.fillRect(x, y + r * rowH, w, t);
+    g.fillStyle = '#0004'; g.fillRect(x + t, y + r * rowH + t, w - 2 * t, 4);
+  }
+  g.restore();
+}
+
+function draw() {
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  room();
+  bookcase();
+  for (const b of order()) {
+    const onShelf = !b.body && b.x > shelf.x && b.x < shelf.x + shelf.w && b.y < shelf.y + shelf.h;
+    g.save();
+    g.translate(b.x + (onShelf ? offset.x : 0), b.y + (onShelf ? offset.y : 0));
+    g.rotate(b.a);
+    g.drawImage(b.img, -b.w / 2, -b.h / 2, b.w, b.h);
+    g.restore();
+  }
+}
+
+let prev = performance.now(), acc = 0;
+function frame(now) {
+  acc += Math.min(100, now - prev); prev = now;
+  while (acc >= 1000 / 60) { Engine.update(engine, 1000 / 60); acc -= 1000 / 60; }
+  for (const b of books) {
+    if (b.body) { b.x = b.body.position.x; b.y = b.body.position.y; b.a = b.body.angle; }
+    else if (b.to) {
+      b.x += (b.to.x - b.x) * .18; b.y += (b.to.y - b.y) * .18; b.a += (b.to.a - b.a) * .25;
+      if (Math.abs(b.to.x - b.x) + Math.abs(b.to.y - b.y) < .5 && Math.abs(b.to.a - b.a) < .01) {
+        b.x = b.to.x; b.y = b.to.y; b.a = b.to.a; b.to = null;
+      }
+    }
+  }
+  for (const d of drags.values()) d.b.a += (d.a - d.b.a) * .25;
+  if (wobble > .01) { offset.x = Math.sin(now / 25) * 14 * wobble; wobble *= .92; }
+  else if (!grab) { offset.x *= .8; offset.y *= .8; }
+  draw();
+  requestAnimationFrame(frame);
+}
+
+function resize() {
+  const widthChanged = innerWidth !== W;
+  W = innerWidth; H = innerHeight; dpr = Math.min(2, devicePixelRatio || 1);
+  cv.width = W * dpr; cv.height = H * dpr;
+  cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  if (widthChanged) { drags.clear(); grab = null; buildLayout(); buildWorld(); }
+  else {   // 只有高度改變（例如手機網址列收合）：保留書的位置，只移動地板
+    bandH = Math.max(80, H * .17); floorTop = H - bandH;
+    const fallen = books.filter(b => b.body);
+    buildWorld();
+    for (const b of fallen) { Matter.Sleeping.set(b.body, false); Composite.add(engine.world, b.body); }
+  }
+}
+addEventListener('resize', resize);
+resize();
+requestAnimationFrame(frame);
+window.__books = () => books;
+})();
+</script>
+</body>
+</html>
