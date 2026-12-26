@@ -97,7 +97,12 @@ function buildLayout() {
     const r = i % shelf.rows, base = shelf.y + (r + 1) * shelf.rowH;
     const row = books.filter(b => !b.story && Math.abs(b.home.y + b.h / 2 - base) < 2);
     const b = row[Math.floor((Math.floor(i / shelf.rows) + .5) * row.length / Math.ceil(names.length / shelf.rows))];
-    b.story = true; b.title = name; b.img = spine(b);
+    b.story = true; b.title = name;
+    if (/^[ -~]+$/.test(name)) {   // 英文書名較長，書做高一點
+      b.h = Math.round((shelf.rowH - shelf.t) * .97);
+      b.y = b.home.y = base - b.h / 2;
+    }
+    b.img = spine(b);
   });
   top = books.length;
 }
@@ -119,12 +124,21 @@ function spine(b) {
   const bands = b.deco === 0 ? [6, b.h - 9] : b.deco === 1 ? [5, 9, b.h - 12, b.h - 8] : [b.h - 14];
   for (const y of bands) s.fillRect(1, y, b.w - 2, 1.5);
   const room = b.h - (b.story ? 38 : 28);
-  const size = Math.max(6, Math.min(14, b.w * .58, room / (b.title.length * 1.1)));
+  const latin = /^[ -~]+$/.test(b.title);
+  let size = Math.max(6, Math.min(14, b.w * .58, latin ? 14 : room / (b.title.length * 1.1)));
   s.font = `600 ${size}px "Noto Serif TC","Songti TC",serif`;
   s.textAlign = 'center'; s.textBaseline = 'middle';
-  const n = Math.min(b.title.length, Math.floor(room / (size * 1.1) + .01));
-  let y = b.h / 2 - (n - 1) * size * 1.1 / 2;
-  for (let i = 0; i < n; i++, y += size * 1.1) s.fillText(b.title[i], b.w / 2, y);
+  if (latin) {
+    s.save();
+    s.translate(b.w / 2, b.h / 2 + (b.story ? 5 : 0));
+    s.rotate(Math.PI / 2);
+    s.fillText(b.title, 0, 0, room);
+    s.restore();
+  } else {
+    const n = Math.min(b.title.length, Math.floor(room / (size * 1.1) + .01));
+    let y = b.h / 2 - (n - 1) * size * 1.1 / 2;
+    for (let i = 0; i < n; i++, y += size * 1.1) s.fillText(b.title[i], b.w / 2, y);
+  }
   if (b.story) {
     s.fillStyle = '#ffd84d';
     s.font = `${Math.min(16, b.w * .8)}px serif`;
