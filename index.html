@@ -31,7 +31,7 @@
     <button id="tidy">收回書櫃</button>
     <button id="motion" hidden>開啟手機搖晃</button>
   </div>
-  <p><b>長按有 ★ 的書可以看故事</b>・拖書到任何地方・點一下書轉向・抓住木頭左右甩（或搖手機）書會掉下來</p>
+  <p><b>長按有 ★ 的書可以看故事</b>・拖書放開會自動對齊・點一下書轉向・抓住木頭左右甩（或搖手機）書會掉下來</p>
 </header>
 <div id="reader" hidden role="dialog" aria-modal="true" aria-labelledby="title">
   <div class="page">
@@ -256,6 +256,48 @@ cv.addEventListener('pointermove', e => {
   if (grab.flips.length >= 3) { grab.flips = []; shake(.35); }
 });
 
+/* ---------- 放開時自動對齊 ---------- */
+// 書在某個角度下所占的寬高
+function size(b, a) {
+  const c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
+  return { w: b.w * c + b.h * s, h: b.w * s + b.h * c };
+}
+function align(b, a) {
+  const { w, h } = size(b, a);
+  let x = b.x, y = b.y;
+  const others = books.filter(o => o !== b && !o.body && ![...drags.values()].some(d => d.b === o)).map(o => {
+    const p = o.to || o, m = size(o, p.a);
+    return { l: p.x - m.w / 2, r: p.x + m.w / 2, t: p.y - m.h / 2, b: p.y + m.h / 2 };
+  });
+  const inShelf = x > shelf.x && x < shelf.x + shelf.w && y > shelf.y && y < shelf.y + shelf.h;
+  const row = Math.max(0, Math.min(shelf.rows - 1, Math.floor((y - shelf.y) / shelf.rowH)));
+  const board = shelf.y + (row + 1) * shelf.rowH;          // 這一格的層板
+  const ceil = shelf.y + row * shelf.rowH + shelf.t;
+
+  // 左右：貼齊旁邊的書、櫃子內側或畫面邊緣
+  const cy = inShelf ? board - h / 2 : y;
+  const edges = inShelf ? [shelf.x + shelf.t - (x - w / 2), shelf.x + shelf.w - shelf.t - (x + w / 2)]
+                        : [-(x - w / 2), W - (x + w / 2)];
+  for (const o of others)
+    if (Math.min(o.b, cy + h / 2) - Math.max(o.t, cy - h / 2) > 6)
+      edges.push(o.r - (x - w / 2), o.l - (x + w / 2));
+  const dx = edges.reduce((best, d) => Math.abs(d) < Math.abs(best) ? d : best, Infinity);
+  if (Math.abs(dx) <= 16) x += dx;
+
+  // 下面：櫃子裡落到層板（或下方的書）上；櫃子外靠近時才吸附
+  const under = others.filter(o => Math.min(o.r, x + w / 2) - Math.max(o.l, x - w / 2) > 4).map(o => o.t);
+  if (inShelf) {
+    const fit = under.filter(t => t >= y && t <= board && t - h >= ceil - 2);
+    y = Math.min(board, ...fit) - h / 2;
+  } else {
+    const bottom = y + h / 2;
+    const near = [...under, H, ...(x > shelf.x && x < shelf.x + shelf.w ? [shelf.y] : [])]
+      .filter(t => Math.abs(t - bottom) <= 24);
+    if (near.length) y = near.reduce((p, t) => Math.abs(t - bottom) < Math.abs(p - bottom) ? t : p) - h / 2;
+  }
+  return { x, y, a };
+}
+
 function release(e) {
   const d = drags.get(e.pointerId);
   if (d) {
@@ -264,7 +306,7 @@ function release(e) {
     let a = d.a;
     const tap = !d.moved && !d.long && e.type === 'pointerup';
     if (tap && d.wasUp) a += Math.PI / 2;
-    d.b.to = { x: d.b.x, y: d.b.y, a };
+    d.b.to = align(d.b, a);
   }
   if (grab && grab.id === e.pointerId) grab = null;
   cv.style.cursor = 'grab';
